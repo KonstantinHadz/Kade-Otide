@@ -1,0 +1,46 @@
+name: iPhone release
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: iphone
+jobs:
+  iphone:
+    runs-on: ubuntu-26.04
+    environment:
+      name: github-pages
+      url: ${{ steps.live.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Get the project
+        run: |
+          git clone -q --depth 1 "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" repo
+          for z in repo/*.zip; do [ -f "$z" ] && unzip -qo "$z" -d repo; done
+          found=$(find repo -name sw.js -path '*/www/sw.js' -not -path '*/node_modules/*' | head -1)
+          if [ -z "$found" ]; then echo "::error::kade-otide-iphone.zip is not in the repository yet. Upload it and this starts again."; exit 1; fi
+          mv "$(dirname "$(dirname "$found")")" app
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" > /dev/null 2>&1; then echo "::error::Pages is off. Open Settings, then Pages, and under Source choose GitHub Actions. Then come back here and press Re-run jobs."; exit 1; fi
+      - name: Test it
+        working-directory: app
+        run: |
+          npm ci
+          npm test
+          sed -i "s/__BUILD__/$GITHUB_RUN_NUMBER/" www/index.html www/sw.js
+      - name: Pack the app
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: app/www
+      - name: Put it online
+        id: live
+        uses: actions/deploy-pages@v5
+      - name: Write the iPhone release
+        env:
+          LINK: ${{ steps.live.outputs.page_url }}
+        run: |
+          printf '%s\n' "## Open this on the iPhone, in Safari" "" "**$LINK**" "" "1. Tap **Share**. On newer iPhones it is behind the three dots next to the address." "2. Tap **Add to Home Screen**, leave **Open as Web App** on, then tap **Add**." "3. Open the app from the home screen and start there." "" "The guide below has the same steps in English and Bulgarian. An app that is already installed updates by itself: open it and tap **Update** when it asks." > notes.md
+          gh release create "iphone-$GITHUB_RUN_NUMBER" app/guide/Kade-otide-guide.pdf --repo "$GITHUB_REPOSITORY" --title "iPhone release $GITHUB_RUN_NUMBER" --notes-file notes.md
